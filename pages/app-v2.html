@@ -882,6 +882,10 @@
           <i data-lucide="check-circle-2" class="w-5 h-5" style="color: #07C160;"></i>
         </div>
       </div>
+      <div id="purchase-save-alert" class="hidden mb-4 rounded-xl p-3 text-left" style="background: rgba(255,123,107,0.12); border: 1px solid rgba(255,123,107,0.45);">
+        <p id="purchase-save-alert-text" class="text-xs leading-relaxed" style="color: var(--stellar-state-error);">订单没有写入服务器</p>
+        <button type="button" onclick="retryPurchaseSave()" class="mt-3 w-full py-2.5 rounded-xl text-sm font-semibold text-white" style="background: var(--stellar-state-error);">重试保存</button>
+      </div>
       <div class="flex gap-3">
         <button onclick="closePurchase(false)" class="flex-1 py-3 rounded-xl glass-card text-sm font-medium">取消</button>
         <button onclick="processPayment()" class="flex-[2] py-3 rounded-xl text-sm font-semibold text-white" style="background: #07C160; box-shadow: 0 4px 20px -4px rgba(7,193,96,0.45);" id="pay-btn">微信支付 ¥<span id="step3-btn-amount">399</span></button>
@@ -942,6 +946,18 @@
       </div>
       <button onclick="confirmWechatPay()" id="wechat-pay-confirm-btn" class="w-full py-3.5 rounded-lg text-base font-medium text-white" style="background: #07C160;">确认支付</button>
       <p class="text-[11px] mt-3" style="color: #B2B2B2;">演示环境 · 点击确认即完成支付</p>
+    </div>
+  </div>
+</div>
+
+<!-- 订单写入失败后留在页面上，直到重试成功或用户关闭 -->
+<div id="order-save-failure" class="vv-overlay fixed z-[70] hidden" style="background: rgba(0,0,0,0.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);">
+  <div class="sheet-panel absolute bottom-0 app-frame rounded-t-2xl p-5" style="background: var(--stellar-background);">
+    <h3 class="text-base font-semibold mb-2">订单没有保存成功</h3>
+    <p id="order-save-failure-text" class="text-xs leading-relaxed mb-4" style="color: var(--stellar-muted-foreground);"></p>
+    <div class="flex gap-3">
+      <button type="button" onclick="dismissOrderSaveFailure()" class="flex-1 py-3 rounded-xl glass-card text-sm font-medium">关闭</button>
+      <button type="button" id="order-save-failure-retry" onclick="retryOrderSaveFailure()" class="flex-[2] py-3 rounded-xl text-sm font-semibold text-white" style="background:#07C160;">重试保存</button>
     </div>
   </div>
 </div>
@@ -1052,7 +1068,8 @@ function refreshTicketsFromAdmin() {
       if (ticket) {
         const total = ticket.price * purchaseState.qty;
         document.getElementById('step3-amount').textContent = total;
-        document.getElementById('step3-btn-amount').textContent = total;
+        const amountEl = document.getElementById('step3-btn-amount');
+        if (amountEl) amountEl.textContent = total;
       }
     }
   }
@@ -1097,11 +1114,19 @@ let purchaseState = {
   buyerPhone: '',
   buyerId: '',
   pendingOrderId: null,
+  pendingCreatedAt: null,
+  pendingSaved: false,
+  paidAt: null,
+  verifyCode: null,
   rideId: null,
   rideName: null
 };
 let countdownTimer = null;
 let wechatPayCallback = null;
+let purchaseSaveSeq = 0;
+let purchaseSaveBusy = false;
+let purchaseSaveTask = null;
+let orderSaveRetry = null;
 
 // ==================== 弹窗滚动锁定 ====================
 let _scrollLockDepth = 0;
@@ -1165,29 +1190,78 @@ function isExpressPassRecord(record) {
 function cloudOn() {
   return !!(window.StellarCloud);
 }
-function persistCloudList(list) {
-  if (!cloudOn()) return;
+function cloneOrder(order) {
+  return Object.assign({}, order);
+}
+function orderSaveFailureText(err, tail) {
+  let message = (err && err.message) || '订单保存失败';
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(message)) {
+    message = '网络异常，订单没有写入服务器';
+  }
+  return message + '。请重试。' + (tail || '刷新页面后，未保存的订单不会留在「我的」。');
+}
+function applySavedCloudOrder(order) {
+  const saved = cloneOrder(order);
+  const express = isExpressPassRecord(saved);
+  const key = express ? 'express' : 'orders';
+  const list = (StellarCloud.cache[key] || []).map(cloneOrder);
+  const idx = list.findIndex(item => item && item.id === saved.id);
+  if (idx >= 0) list[idx] = saved;
+  else list.unshift(saved);
+  StellarCloud.cache[key] = list;
+  if (window.StellarSync) {
+    StellarSync.notifyDataChange(express ? StellarSync.KEYS.expressPasses : StellarSync.KEYS.orders);
+  }
+  return saved;
+}
+function rememberLocalOrder(order) {
+  const saved = cloneOrder(order);
+  const express = isExpressPassRecord(saved);
+  const key = express ? EXPRESS_STORAGE_KEY : STORAGE_KEY;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { list = []; }
+  const idx = list.findIndex(item => item && item.id === saved.id);
+  if (idx >= 0) list[idx] = saved;
+  else list.unshift(saved);
+  localStorage.setItem(key, JSON.stringify(list));
+  if (window.StellarSync) {
+    StellarSync.notifyDataChange(express ? StellarSync.KEYS.expressPasses : StellarSync.KEYS.orders);
+  }
+  return saved;
+}
+// 服务端确认之后才写入可展示的订单。失败时调用方负责提示并保留重试，不把订单先放进「我的」。
+async function commitCustomerOrder(order) {
+  const payload = cloneOrder(order);
+  if (!payload.id) throw new Error('订单号缺失，无法保存');
+  if (!cloudOn()) return rememberLocalOrder(payload);
+  if (!StellarCloud.getToken()) throw new Error('登录已失效，请重新登录后再保存订单');
   const session = StellarCloud.cache.session;
-  list.forEach(function (item) {
-    if (session) {
-      item.userId = item.userId || session.id;
-      item.email = item.email || session.email;
-      if (!item.phone) item.phone = session.email;
+  if (session) {
+    payload.userId = payload.userId || session.id;
+    payload.email = payload.email || session.email;
+    if (!payload.phone) payload.phone = session.email;
+  }
+  let saved;
+  try {
+    saved = await StellarCloud.upsert(payload);
+  } catch (err) {
+    const raw = (err && err.message) || '';
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(raw)) {
+      throw new Error('网络异常，订单没有写入服务器');
     }
-    StellarCloud.upsert(item).catch(function (err) {
-      showLoginToast(err.message || '订单保存失败');
-    });
-  });
+    throw new Error(raw || '订单保存失败');
+  }
+  return applySavedCloudOrder(saved && saved.id ? saved : payload);
 }
 function getExpressPasses() {
   if (cloudOn()) return StellarCloud.cache.express.slice();
   try { return JSON.parse(localStorage.getItem(EXPRESS_STORAGE_KEY) || '[]'); } catch(e) { return []; }
 }
-function saveExpressPasses(list) {
+async function saveExpressPasses(list) {
   if (cloudOn()) {
-    StellarCloud.cache.express = list.slice();
-    persistCloudList(list);
-    if (window.StellarSync) StellarSync.notifyDataChange(StellarSync.KEYS.expressPasses);
+    for (const item of list) {
+      if (item && isExpressPassRecord(item)) await commitCustomerOrder(item);
+    }
     return;
   }
   localStorage.setItem(EXPRESS_STORAGE_KEY, JSON.stringify(list));
@@ -1206,25 +1280,21 @@ function getOrders() {
 function getTicketOrders() {
   return getOrders().filter(o => !isExpressPassRecord(o));
 }
-function saveOrders(orders) {
+async function saveOrders(orders) {
   if (cloudOn()) {
-    StellarCloud.cache.orders = orders.slice();
-    persistCloudList(orders);
-    if (window.StellarSync) StellarSync.notifyDataChange(StellarSync.KEYS.orders);
+    for (const item of orders) {
+      if (item && !isExpressPassRecord(item)) await commitCustomerOrder(item);
+    }
     return;
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(orders));
   if (window.StellarSync) StellarSync.notifyDataChange(StellarSync.KEYS.orders);
 }
 function addOrder(order) {
-  const orders = getOrders();
-  orders.unshift(order);
-  saveOrders(orders);
+  return commitCustomerOrder(order);
 }
 function addExpressPass(pass) {
-  const list = getExpressPasses();
-  list.unshift(pass);
-  saveExpressPasses(list);
+  return commitCustomerOrder(pass);
 }
 function orderBelongsToUser(order, phone) {
   if (!phone || !order || !order.phone) return false;
@@ -1239,12 +1309,9 @@ function getOrdersForCurrentUser() {
 }
 
 function updateOrderStatus(orderId, status) {
-  const orders = getOrders();
-  const order = orders.find(o => o.id === orderId);
-  if (order) {
-    order.status = status;
-    saveOrders(orders);
-  }
+  const order = getOrders().find(o => o.id === orderId);
+  if (!order) return Promise.resolve();
+  return commitCustomerOrder(Object.assign({}, order, { status: status }));
 }
 
 // ==================== 用户登录/注册系统 ====================
@@ -1975,6 +2042,10 @@ function openPurchase(ticketId, context) {
     return;
   }
   context = context || {};
+  purchaseSaveSeq++;
+  purchaseSaveBusy = false;
+  purchaseSaveTask = null;
+  hidePurchaseSaveAlert();
   purchaseState = {
     ticketId,
     date: null,
@@ -1984,6 +2055,10 @@ function openPurchase(ticketId, context) {
     buyerPhone: '',
     buyerId: '',
     pendingOrderId: null,
+    pendingCreatedAt: null,
+    pendingSaved: false,
+    paidAt: null,
+    verifyCode: null,
     rideId: context.rideId || null,
     rideName: context.rideName || null
   };
@@ -2011,6 +2086,10 @@ function handlePurchaseSuccessView() {
   else renderOrders('paid');
 }
 function closePurchase(resetFlow) {
+  purchaseSaveSeq++;
+  purchaseSaveBusy = false;
+  purchaseSaveTask = null;
+  hidePurchaseSaveAlert();
   document.getElementById('purchase-overlay').classList.add('hidden');
   cancelWechatPay(true);
   unlockPageScroll();
@@ -2023,6 +2102,10 @@ function closePurchase(resetFlow) {
     document.getElementById('success-express-qr-wrap').classList.add('hidden');
     document.getElementById('success-express-qr').innerHTML = '';
     purchaseState.pendingOrderId = null;
+    purchaseState.pendingCreatedAt = null;
+    purchaseState.pendingSaved = false;
+    purchaseState.paidAt = null;
+    purchaseState.verifyCode = null;
   }
 }
 
@@ -2286,13 +2369,7 @@ function goToStep(step) {
     resetPurchaseScroll();
     startCountdown();
     lucide.createIcons();
-    try {
-      createPendingOrderForPurchase();
-      showLoginToast('订单已创建（' + purchaseState.pendingOrderId + '），请完成支付');
-    } catch (err) {
-      console.error('createPendingOrderForPurchase failed:', err);
-      showLoginToast('订单创建失败，仍可继续支付');
-    }
+    void beginPendingOrderSave();
   } else if (step === 1) {
     document.getElementById('purchase-step-1').classList.remove('hidden');
     resetPurchaseScroll();
@@ -2310,8 +2387,12 @@ function startCountdown() {
     if (el) el.textContent = `${m}:${s}`;
     if (seconds <= 0) {
       clearInterval(countdownTimer);
+      countdownTimer = null;
+      const saved = purchaseState.pendingSaved;
       closePurchase(false);
-      showLoginToast('支付超时，订单仍为待支付，可在「我的」继续支付');
+      showLoginToast(saved
+        ? '支付超时，订单仍为待支付，可在「我的」继续支付'
+        : '支付超时，订单尚未保存到服务器');
     }
   }, 1000);
 }
@@ -2402,43 +2483,129 @@ function buildOrderPayload(status) {
   };
 }
 
-function createPendingOrderForPurchase() {
-  if (isExpressPurchase()) {
-    const pass = buildExpressPayload('pending');
-    const list = getExpressPasses();
-    if (purchaseState.pendingOrderId) {
-      const idx = list.findIndex(o => o.id === purchaseState.pendingOrderId);
-      if (idx >= 0 && list[idx].status === 'pending') {
-        pass.id = purchaseState.pendingOrderId;
-        pass.createdAt = list[idx].createdAt;
-        list[idx] = pass;
-        saveExpressPasses(list);
-        return;
-      }
-    }
-    purchaseState.pendingOrderId = pass.id;
-    list.unshift(pass);
-    saveExpressPasses(list);
+function setPayButtonBusy(busy, label) {
+  const btn = document.getElementById('pay-btn');
+  if (!btn) return;
+  if (!btn.dataset.idleHtml) btn.dataset.idleHtml = btn.innerHTML;
+  btn.disabled = !!busy;
+  if (busy) {
+    btn.textContent = label || '正在保存订单...';
     return;
   }
+  btn.innerHTML = btn.dataset.idleHtml;
+  const total = document.getElementById('step3-amount');
+  const amount = document.getElementById('step3-btn-amount');
+  if (total && amount) amount.textContent = total.textContent;
+}
 
-  const order = buildOrderPayload('pending');
-  const orders = getOrders();
+function showPurchaseSaveAlert(message) {
+  const box = document.getElementById('purchase-save-alert');
+  const text = document.getElementById('purchase-save-alert-text');
+  if (text) text.textContent = message;
+  if (box) box.classList.remove('hidden');
+}
 
-  if (purchaseState.pendingOrderId) {
-    const idx = orders.findIndex(o => o.id === purchaseState.pendingOrderId);
-    if (idx >= 0 && orders[idx].status === 'pending') {
-      order.id = purchaseState.pendingOrderId;
-      order.createdAt = orders[idx].createdAt;
-      orders[idx] = order;
-      saveOrders(orders);
-      return;
+function hidePurchaseSaveAlert() {
+  const box = document.getElementById('purchase-save-alert');
+  if (box) box.classList.add('hidden');
+}
+
+function showOrderSaveFailure(message, retry) {
+  orderSaveRetry = retry;
+  const text = document.getElementById('order-save-failure-text');
+  if (text) text.textContent = message;
+  const modal = document.getElementById('order-save-failure');
+  if (modal && modal.classList.contains('hidden')) {
+    modal.classList.remove('hidden');
+    lockPageScroll();
+  }
+}
+
+function dismissOrderSaveFailure() {
+  orderSaveRetry = null;
+  const modal = document.getElementById('order-save-failure');
+  if (modal && !modal.classList.contains('hidden')) {
+    modal.classList.add('hidden');
+    unlockPageScroll();
+  }
+  const btn = document.getElementById('order-save-failure-retry');
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = '重试保存';
+  }
+}
+
+async function retryOrderSaveFailure() {
+  const retry = orderSaveRetry;
+  if (typeof retry !== 'function') return;
+  const btn = document.getElementById('order-save-failure-retry');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '正在保存...';
+  }
+  try {
+    await retry();
+  } finally {
+    if (btn && orderSaveRetry) {
+      btn.disabled = false;
+      btn.textContent = '重试保存';
     }
   }
+}
 
-  purchaseState.pendingOrderId = order.id;
-  orders.unshift(order);
-  saveOrders(orders);
+async function retryPurchaseSave() {
+  if (purchaseSaveBusy) return;
+  if (purchaseSaveTask && purchaseSaveTask.kind === 'paid' && purchaseSaveTask.order) {
+    await savePaidPurchase(purchaseSaveTask.order);
+    return;
+  }
+  await beginPendingOrderSave();
+}
+
+async function createPendingOrderForPurchase() {
+  const state = purchaseState;
+  if (!state.pendingOrderId) {
+    state.pendingOrderId = state.ticketId === 'express' ? generateExpressId() : generateOrderId();
+  }
+  const draft = state.ticketId === 'express' ? buildExpressPayload('pending') : buildOrderPayload('pending');
+  draft.id = state.pendingOrderId;
+  if (state.pendingCreatedAt) draft.createdAt = state.pendingCreatedAt;
+  else {
+    const existing = (state.ticketId === 'express' ? getExpressPasses() : getOrders()).find(item => item.id === draft.id);
+    if (existing && existing.createdAt) draft.createdAt = existing.createdAt;
+  }
+  const saved = await commitCustomerOrder(draft);
+  if (purchaseState === state) {
+    state.pendingOrderId = saved.id;
+    state.pendingCreatedAt = saved.createdAt || draft.createdAt;
+    state.pendingSaved = true;
+  }
+  return saved;
+}
+
+async function beginPendingOrderSave() {
+  const seq = ++purchaseSaveSeq;
+  const state = purchaseState;
+  purchaseSaveBusy = true;
+  state.pendingSaved = false;
+  purchaseSaveTask = { kind: 'pending' };
+  hidePurchaseSaveAlert();
+  setPayButtonBusy(true, '正在创建订单...');
+  try {
+    const saved = await createPendingOrderForPurchase();
+    if (seq !== purchaseSaveSeq || purchaseState !== state) return;
+    purchaseSaveTask = null;
+    purchaseSaveBusy = false;
+    setPayButtonBusy(false);
+    showLoginToast('订单已创建（' + saved.id + '），请完成支付');
+  } catch (err) {
+    console.error('createPendingOrderForPurchase failed:', err);
+    if (seq !== purchaseSaveSeq || purchaseState !== state) return;
+    purchaseSaveBusy = false;
+    state.pendingSaved = false;
+    setPayButtonBusy(true, '订单未保存');
+    showPurchaseSaveAlert(orderSaveFailureText(err, '刷新后不会保留这笔订单。'));
+  }
 }
 
 function showWechatPaySheet(options) {
@@ -2462,12 +2629,7 @@ function cancelWechatPay(silent) {
     unlockPageScroll();
   }
   wechatPayCallback = null;
-  const btn = document.getElementById('pay-btn');
-  if (btn) {
-    const total = document.getElementById('step3-btn-amount')?.textContent || '';
-    btn.textContent = '微信支付 ¥' + total;
-    btn.disabled = false;
-  }
+  if (!purchaseSaveBusy) setPayButtonBusy(false);
   if (!silent) showLoginToast('已取消支付');
 }
 
@@ -2546,22 +2708,72 @@ function finishPurchaseSuccess(order) {
 
   document.getElementById('purchase-success').classList.remove('hidden');
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+  hidePurchaseSaveAlert();
+  purchaseSaveTask = null;
+  purchaseSaveBusy = false;
   purchaseState.pendingOrderId = null;
+  purchaseState.pendingSaved = false;
   updateProfileCounts();
   lucide.createIcons();
 }
 
+function buildPaidCheckoutOrder() {
+  const express = isExpressPurchase();
+  const base = express ? buildExpressPayload('paid') : buildOrderPayload('paid');
+  base.id = purchaseState.pendingOrderId || base.id;
+  if (purchaseState.pendingCreatedAt) base.createdAt = purchaseState.pendingCreatedAt;
+  base.status = 'paid';
+  base.paymentMethod = 'wechat';
+  if (!purchaseState.paidAt) purchaseState.paidAt = new Date().toISOString();
+  base.paidAt = purchaseState.paidAt;
+  if (express) {
+    if (!purchaseState.verifyCode) {
+      purchaseState.verifyCode = window.StellarSync
+        ? StellarSync.generateVerifyCode()
+        : ('EP' + Date.now().toString().slice(-8));
+    }
+    base.verifyCode = purchaseState.verifyCode;
+  }
+  return base;
+}
+
+async function savePaidPurchase(order) {
+  const seq = purchaseSaveSeq;
+  const state = purchaseState;
+  purchaseSaveBusy = true;
+  purchaseSaveTask = { kind: 'paid', order: order };
+  hidePurchaseSaveAlert();
+  setPayButtonBusy(true, '正在保存订单...');
+  try {
+    const saved = await commitCustomerOrder(order);
+    if (seq !== purchaseSaveSeq || purchaseState !== state) return;
+    purchaseSaveTask = null;
+    purchaseSaveBusy = false;
+    finishPurchaseSuccess(saved);
+    showLoginToast(isExpressPassRecord(saved) ? '支付成功，快速通行证待使用' : '支付成功，订单待使用');
+  } catch (err) {
+    console.error('savePaidPurchase failed:', err);
+    if (seq !== purchaseSaveSeq || purchaseState !== state) return;
+    purchaseSaveBusy = false;
+    setPayButtonBusy(false);
+    showPurchaseSaveAlert(orderSaveFailureText(err, '刷新后不会出现已支付订单。'));
+  }
+}
+
 function processPayment() {
+  if (purchaseSaveBusy) return;
   const ticket = getPurchaseTicket();
   if (!ticket) {
     showLoginToast('票种信息异常，请重新选择');
     goToStep(1);
     return;
   }
+  if (!purchaseState.pendingSaved) {
+    showPurchaseSaveAlert('订单还没有写入服务器，请先重试保存。刷新后不会保留这笔订单。');
+    return;
+  }
   const total = ticket.price * purchaseState.qty;
-  const btn = document.getElementById('pay-btn');
-  btn.textContent = '正在调起微信支付...';
-  btn.disabled = true;
+  setPayButtonBusy(true, '正在调起微信支付...');
 
   setTimeout(() => {
     showWechatPaySheet({
@@ -2569,47 +2781,10 @@ function processPayment() {
       merchant: '星屿乐园',
       desc: ticket.name + ' × ' + purchaseState.qty,
       onConfirm: () => {
-        if (isExpressPurchase()) {
-          const list = getExpressPasses();
-          const pass = list.find(o => o.id === purchaseState.pendingOrderId);
-          if (pass) {
-            pass.status = 'paid';
-            pass.paymentMethod = 'wechat';
-            pass.paidAt = new Date().toISOString();
-            pass.verifyCode = window.StellarSync ? StellarSync.generateVerifyCode() : ('EP' + Date.now().toString().slice(-8));
-            saveExpressPasses(list);
-            finishPurchaseSuccess(pass);
-          } else {
-            const newPass = buildExpressPayload('paid');
-            newPass.paidAt = new Date().toISOString();
-            newPass.verifyCode = window.StellarSync ? StellarSync.generateVerifyCode() : ('EP' + Date.now().toString().slice(-8));
-            addExpressPass(newPass);
-            finishPurchaseSuccess(newPass);
-          }
-          showLoginToast('支付成功，快速通行证待使用');
-        } else {
-          const orders = getOrders();
-          const order = orders.find(o => o.id === purchaseState.pendingOrderId);
-          if (order) {
-            order.status = 'paid';
-            order.paymentMethod = 'wechat';
-            order.paidAt = new Date().toISOString();
-            saveOrders(orders);
-            finishPurchaseSuccess(order);
-          } else {
-            const newOrder = buildOrderPayload('paid');
-            newOrder.paidAt = new Date().toISOString();
-            addOrder(newOrder);
-            finishPurchaseSuccess(newOrder);
-          }
-          showLoginToast('支付成功，订单待使用');
-        }
-        btn.textContent = '微信支付 ¥' + total;
-        btn.disabled = false;
+        void savePaidPurchase(buildPaidCheckoutOrder());
       }
     });
-    btn.textContent = '微信支付 ¥' + total;
-    btn.disabled = false;
+    if (!purchaseSaveBusy) setPayButtonBusy(false);
   }, 300);
 }
 
@@ -2881,6 +3056,21 @@ function renderExpressDetailPage(passId) {
   lucide.createIcons();
 }
 
+async function confirmServerPaidOrder(order, successText, after) {
+  const attempt = async function () {
+    try {
+      const saved = await commitCustomerOrder(order);
+      dismissOrderSaveFailure();
+      showLoginToast(successText);
+      if (after) after(saved);
+    } catch (err) {
+      console.error('confirmServerPaidOrder failed:', err);
+      showOrderSaveFailure(orderSaveFailureText(err, '刷新后不会变成已支付。'), attempt);
+    }
+  };
+  await attempt();
+}
+
 function payPendingExpress(passId) {
   const pass = getExpressPasses().find(o => o.id === passId);
   if (!pass || pass.status !== 'pending') return;
@@ -2889,22 +3079,17 @@ function payPendingExpress(passId) {
     merchant: '星屿乐园',
     desc: '快速通行证 × 1',
     onConfirm: () => {
-      const list = getExpressPasses();
-      const target = list.find(o => o.id === passId);
-      if (target) {
-        target.status = 'paid';
-        target.paymentMethod = 'wechat';
-        target.paidAt = new Date().toISOString();
-        target.verifyCode = window.StellarSync ? StellarSync.generateVerifyCode() : ('EP' + Date.now().toString().slice(-8));
-        saveExpressPasses(list);
-      }
-      showLoginToast('支付成功，快速通行证待使用');
-      if (currentExpressDetailId === passId) {
-        renderExpressDetailPage(passId);
-      } else {
-        renderExpressPasses(lastExpressFilter);
-      }
-      updateProfileCounts();
+      const paid = Object.assign({}, pass, {
+        status: 'paid',
+        paymentMethod: 'wechat',
+        paidAt: new Date().toISOString(),
+        verifyCode: pass.verifyCode || (window.StellarSync ? StellarSync.generateVerifyCode() : ('EP' + Date.now().toString().slice(-8)))
+      });
+      void confirmServerPaidOrder(paid, '支付成功，快速通行证待使用', function () {
+        if (currentExpressDetailId === passId) renderExpressDetailPage(passId);
+        else renderExpressPasses(lastExpressFilter);
+        updateProfileCounts();
+      });
     }
   });
 }
@@ -3011,21 +3196,16 @@ function payPendingOrder(orderId) {
     merchant: '星屿乐园',
     desc: order.ticketName + ' × ' + order.qty,
     onConfirm: () => {
-      const orders = getOrders();
-      const target = orders.find(o => o.id === orderId);
-      if (target) {
-        target.status = 'paid';
-        target.paymentMethod = 'wechat';
-        target.paidAt = new Date().toISOString();
-        saveOrders(orders);
-      }
-      showLoginToast('支付成功，订单待使用');
-      const activeFilter = document.querySelector('.order-filter[data-filter]')?.dataset.filter || 'all';
-      if (currentOrderDetailId === orderId) {
-        renderOrderDetailPage(orderId);
-      } else {
-        renderOrders(activeFilter);
-      }
+      const paid = Object.assign({}, order, {
+        status: 'paid',
+        paymentMethod: 'wechat',
+        paidAt: new Date().toISOString()
+      });
+      void confirmServerPaidOrder(paid, '支付成功，订单待使用', function () {
+        const activeFilter = document.querySelector('.order-filter[data-filter]')?.dataset.filter || 'all';
+        if (currentOrderDetailId === orderId) renderOrderDetailPage(orderId);
+        else renderOrders(activeFilter);
+      });
     }
   });
 }
@@ -3429,6 +3609,7 @@ initHomeNotices();
       }
       #purchase-overlay.vv-overlay,
       #wechat-pay-overlay.vv-overlay,
+      #order-save-failure.vv-overlay,
       #ride-detail-overlay.vv-overlay {
         padding: 0;
         overflow: hidden;
