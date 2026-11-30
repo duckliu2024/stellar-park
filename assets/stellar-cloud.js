@@ -13,13 +13,34 @@
     session: null,
     ready: false
   };
+  const confirmedWrites = new Map();
 
   function getToken() {
     try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
   }
+  function removeKey(key) {
+    try { localStorage.removeItem(key); } catch (e) {}
+  }
+  // 写入失败时不能假装登录成功。微信里 setItem 可能抛错，也可能静默写不进去。
   function setToken(token) {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    const next = token ? String(token) : '';
+    try {
+      if (next) localStorage.setItem(TOKEN_KEY, next);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch (e) {}
+    if (getToken() === next) return true;
+    removeKey(TOKEN_KEY);
+    return !next && getToken() === '';
+  }
+  function clearStoredSession() {
+    setToken('');
+    cache.session = null;
+    cache.orders = [];
+    cache.express = [];
+    cache.ready = false;
+    confirmedWrites.clear();
+    removeKey(SESSION_KEY);
+    removeKey('stellar_park_current_user');
   }
   function authHeaders() {
     const token = getToken();
@@ -61,21 +82,19 @@
   async function restoreSession() {
     const token = getToken();
     if (!token) {
-      cache.session = null;
-      localStorage.removeItem(SESSION_KEY);
+      clearStoredSession();
       return null;
     }
     const result = await json('GET', '/api/app-session');
-    if (!result.ok || !result.data.user) {
-      setToken('');
-      cache.session = null;
-      confirmedWrites.clear();
-      localStorage.removeItem(SESSION_KEY);
+    if (!result.ok || !result.data || !result.data.user) {
+      clearStoredSession();
       return null;
     }
     cache.session = result.data.user;
-    localStorage.setItem(SESSION_KEY, JSON.stringify(result.data.user));
-    localStorage.setItem('stellar_park_current_user', result.data.user.email);
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(result.data.user)); } catch (e) {}
+    try {
+      if (result.data.user.email) localStorage.setItem('stellar_park_current_user', result.data.user.email);
+    } catch (e) {}
     return result.data.user;
   }
 
@@ -87,13 +106,15 @@
   }
   function applySessionToken(data) {
     if (data && data.accessToken) {
-      setToken(data.accessToken);
+      if (!setToken(data.accessToken)) {
+        clearStoredSession();
+        return Promise.reject(new Error('登录状态没有保存，请重试'));
+      }
       return restoreSession();
     }
     return Promise.resolve(null);
   }
 
-  const confirmedWrites = new Map();
   let writeEpoch = 0;
 
   // 本次打开页面里已经得到服务端确认的订单。刷新后这份内存会清空，只信服务器。
@@ -154,7 +175,11 @@
     return queueWrite(order.id, async function () {
       const epoch = ++writeEpoch;
       const result = await json('POST', '/api/park/orders', order, { keepalive: true });
-      if (!result.ok) throw new Error((result.data && result.data.message) || '保存订单失败');
+      if (!result.ok) {
+        const error = new Error((result.data && result.data.message) || '保存订单失败');
+        error.status = result.status;
+        throw error;
+      }
       const saved = result.data.order || order;
       confirmedWrites.set(saved.id, { order: saved, epoch: epoch });
       return saved;
@@ -178,13 +203,7 @@
   }
 
   function logout() {
-    setToken('');
-    cache.session = null;
-    cache.orders = [];
-    cache.express = [];
-    confirmedWrites.clear();
-    localStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem('stellar_park_current_user');
+    clearStoredSession();
   }
 
   global.StellarCloud = {
