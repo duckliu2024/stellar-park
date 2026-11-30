@@ -27,11 +27,12 @@
     if (token) headers.Authorization = 'Bearer ' + token;
     return headers;
   }
-  async function json(method, path, body) {
+  async function json(method, path, body, options) {
     const res = await fetch(API + path, {
       method: method,
       headers: authHeaders(),
-      body: body === undefined ? undefined : JSON.stringify(body)
+      body: body === undefined ? undefined : JSON.stringify(body),
+      keepalive: !!(options && options.keepalive)
     });
     let data = null;
     try { data = await res.json(); } catch (e) { data = {}; }
@@ -68,6 +69,7 @@
     if (!result.ok || !result.data.user) {
       setToken('');
       cache.session = null;
+      confirmedWrites.clear();
       localStorage.removeItem(SESSION_KEY);
       return null;
     }
@@ -91,10 +93,34 @@
     return Promise.resolve(null);
   }
 
+  const confirmedWrites = new Map();
+  let writeEpoch = 0;
+
+  // 本次打开页面里已经得到服务端确认的订单。刷新后这份内存会清空，只信服务器。
+  // 同一次打开里，如果列表请求早于写入返回，不能把刚确认的订单盖掉。
+  function mergeConfirmedOrders(serverOrders, epochAtStart) {
+    const merged = [];
+    const seen = new Set();
+    confirmedWrites.forEach(function (entry, id) {
+      if (!entry || !entry.order) return;
+      const onServer = (serverOrders || []).some(function (item) { return item && item.id === id; });
+      if (entry.epoch > epochAtStart || !onServer) {
+        merged.push(entry.order);
+        seen.add(id);
+      }
+    });
+    (serverOrders || []).forEach(function (item) {
+      if (!item || !item.id || seen.has(item.id)) return;
+      merged.push(item);
+    });
+    return merged;
+  }
+
   async function fetchMyOrders() {
+    const epochAtStart = writeEpoch;
     const result = await json('GET', '/api/park/orders');
     if (!result.ok) throw new Error((result.data && result.data.message) || '加载订单失败');
-    splitOrders(result.data.orders || []);
+    splitOrders(mergeConfirmedOrders(result.data.orders || [], epochAtStart));
     cache.ready = true;
     notifyAll();
     return cache;
@@ -126,9 +152,12 @@
   }
   async function upsert(order) {
     return queueWrite(order.id, async function () {
-      const result = await json('POST', '/api/park/orders', order);
+      const epoch = ++writeEpoch;
+      const result = await json('POST', '/api/park/orders', order, { keepalive: true });
       if (!result.ok) throw new Error((result.data && result.data.message) || '保存订单失败');
-      return result.data.order || order;
+      const saved = result.data.order || order;
+      confirmedWrites.set(saved.id, { order: saved, epoch: epoch });
+      return saved;
     });
   }
   async function upsertAdmin(order) {
@@ -142,6 +171,7 @@
   async function clearAll() {
     const result = await json('DELETE', '/api/park/admin/orders');
     if (!result.ok) throw new Error((result.data && result.data.message) || '清空失败');
+    confirmedWrites.clear();
     cache.orders = [];
     cache.express = [];
     notifyAll();
@@ -152,6 +182,7 @@
     cache.session = null;
     cache.orders = [];
     cache.express = [];
+    confirmedWrites.clear();
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem('stellar_park_current_user');
   }
