@@ -284,7 +284,7 @@
 <main>
 
 <!-- ==================== 登录/注册 Overlay ==================== -->
-<div id="login-overlay" class="vv-overlay fixed z-50 hidden flex flex-col items-center px-5" style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+<div id="login-overlay" class="vv-overlay fixed z-[80] hidden flex flex-col items-center px-5" style="z-index: 80; background: rgba(0,0,0,0.8); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
   <!-- 关闭按钮 -->
   <button onclick="dismissLoginOverlay()" class="absolute top-5 right-5 w-9 h-9 rounded-full flex items-center justify-center z-10 glass-card" aria-label="关闭">
     <i data-lucide="x" class="w-4 h-4 text-[var(--stellar-foreground)]"></i>
@@ -1229,12 +1229,24 @@ function rememberLocalOrder(order) {
   }
   return saved;
 }
+function isAuthSaveError(err) {
+  if (!err) return false;
+  if (err.auth === true || err.status === 401) return true;
+  const message = String(err.message || '');
+  return message.indexOf('请先登录') !== -1 || message.indexOf('登录已失效') !== -1 || message.indexOf('登录已过期') !== -1;
+}
+function authSaveError(message) {
+  const err = new Error(message || '登录已失效，请重新登录后再保存订单');
+  err.auth = true;
+  err.status = 401;
+  return err;
+}
 // 服务端确认之后才写入可展示的订单。失败时调用方负责提示并保留重试，不把订单先放进「我的」。
 async function commitCustomerOrder(order) {
   const payload = cloneOrder(order);
   if (!payload.id) throw new Error('订单号缺失，无法保存');
   if (!cloudOn()) return rememberLocalOrder(payload);
-  if (!StellarCloud.getToken()) throw new Error('登录已失效，请重新登录后再保存订单');
+  if (!StellarCloud.getToken()) throw authSaveError('登录已失效，请重新登录后再保存订单');
   const session = StellarCloud.cache.session;
   if (session) {
     payload.userId = payload.userId || session.id;
@@ -1245,6 +1257,7 @@ async function commitCustomerOrder(order) {
   try {
     saved = await StellarCloud.upsert(payload);
   } catch (err) {
+    if (isAuthSaveError(err)) throw authSaveError((err && err.message) || '请先登录');
     const raw = (err && err.message) || '';
     if (/failed to fetch|networkerror|load failed|network request failed/i.test(raw)) {
       throw new Error('网络异常，订单没有写入服务器');
@@ -1317,7 +1330,8 @@ function updateOrderStatus(orderId, status) {
 // ==================== 用户登录/注册系统 ====================
 const USERS_KEY = 'stellar_park_users';
 const CURRENT_USER_KEY = 'stellar_park_current_user';
-let pendingLoginAction = null;  // 'purchase' | 'profile' | 'orders'
+let pendingLoginAction = null;  // 'purchase' | 'profile' | 'orders' | 'resume-save'
+let pendingAuthSave = null;
 let lastAttemptedTicketId = null;
 let lastAttemptedPurchaseContext = null;
 let lastRideDetailId = null;
@@ -1330,17 +1344,32 @@ function saveUsers(users) {
   if (window.StellarSync) StellarSync.notifyDataChange(StellarSync.KEYS.users);
 }
 function getCurrentUserPhone() {
-  if (cloudOn() && StellarCloud.cache.session && StellarCloud.cache.session.email) {
-    return StellarCloud.cache.session.email;
+  if (cloudOn()) {
+    if (!StellarCloud.getToken()) return null;
+    const sessionEmail = cloudSessionEmail();
+    if (sessionEmail) return sessionEmail;
   }
   try { return localStorage.getItem(CURRENT_USER_KEY) || null; } catch(e) { return null; }
 }
 function setCurrentUserPhone(phone) {
-  localStorage.setItem(CURRENT_USER_KEY, phone);
+  try { localStorage.setItem(CURRENT_USER_KEY, phone); } catch (e) {}
 }
 function clearCurrentUser() {
-  localStorage.removeItem(CURRENT_USER_KEY);
+  try { localStorage.removeItem(CURRENT_USER_KEY); } catch (e) {}
   if (cloudOn()) StellarCloud.logout();
+}
+function cloudSessionEmail() {
+  if (!cloudOn()) return '';
+  const cached = StellarCloud.cache && StellarCloud.cache.session;
+  if (cached && cached.email) return cached.email;
+  try {
+    const raw = localStorage.getItem('stellar_park_session');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.email ? parsed.email : '';
+  } catch (e) {
+    return '';
+  }
 }
 function getUserByPhone(phone) {
   return getUsers().find(u => u.phone === phone || u.email === phone) || null;
@@ -1442,7 +1471,13 @@ async function finishCloudLogin(isRegister) {
   updateProfileNav();
   showLoginToast(isRegister ? '注册成功，欢迎加入星屿乐园' : '登录成功');
   const pendingAction = pendingLoginAction;
+  const retrySave = pendingAuthSave;
   pendingLoginAction = null;
+  pendingAuthSave = null;
+  if (pendingAction === 'resume-save' && typeof retrySave === 'function') {
+    await retrySave();
+    return;
+  }
   if (pendingAction === 'purchase' && lastAttemptedTicketId) {
     const ticketId = lastAttemptedTicketId;
     const context = lastAttemptedPurchaseContext;
@@ -1473,8 +1508,7 @@ async function handleLogin() {
   try {
     const session = await StellarCloud.login(email, password);
     if (session.data && session.data.accessToken) {
-      await StellarCloud.applySessionToken(session.data);
-      await finishCloudLogin(false);
+      await completeCloudAuth(session.data, false);
       return;
     }
     if (session.status !== 401) {
@@ -1483,8 +1517,7 @@ async function handleLogin() {
     }
     const signedUp = await StellarCloud.register(email, password);
     if (signedUp.data && signedUp.data.accessToken) {
-      await StellarCloud.applySessionToken(signedUp.data);
-      await finishCloudLogin(true);
+      await completeCloudAuth(signedUp.data, true);
       return;
     }
     if (signedUp.status === 409) {
@@ -1499,13 +1532,24 @@ async function handleLogin() {
   }
 }
 
+async function completeCloudAuth(data, isRegister) {
+  const user = await StellarCloud.applySessionToken(data);
+  if (!user || !StellarCloud.getToken()) {
+    showLoginError('登录状态没有保存，请重新登录', 'form');
+    return;
+  }
+  await finishCloudLogin(isRegister);
+}
+
 function hideLoginOverlay() {
   document.getElementById('login-overlay').classList.add('hidden');
   unlockPageScroll();
 }
 
 function showLoginOverlay() {
-  document.getElementById('login-overlay').classList.remove('hidden');
+  const overlay = document.getElementById('login-overlay');
+  if (overlay) overlay.style.zIndex = '80';
+  overlay.classList.remove('hidden');
   lockPageScroll();
   // 重置表单
   document.getElementById('login-email').value = '';
@@ -1515,7 +1559,9 @@ function showLoginOverlay() {
   lucide.createIcons();
 }
 
+// 云端模式下必须有 access token。只剩 stellar_park_current_user 时按未登录处理。
 function isLoggedIn() {
+  if (cloudOn() && !StellarCloud.getToken()) return false;
   return !!getCurrentUserPhone();
 }
 
@@ -1527,12 +1573,34 @@ function requireLogin(action) {
   return false;
 }
 
+function clearStaleCustomerLogin() {
+  if (cloudOn()) StellarCloud.logout();
+  else {
+    try { localStorage.removeItem(CURRENT_USER_KEY); } catch (e) {}
+  }
+  updateProfileUserInfo();
+  updateProfileNav();
+  renderOrders(lastOrdersFilter || 'all');
+  renderExpressPasses(lastExpressFilter || 'all');
+  updateProfileCounts();
+}
+
+function promptLoginForPendingSave(retry) {
+  clearStaleCustomerLogin();
+  pendingAuthSave = retry;
+  pendingLoginAction = 'resume-save';
+  hidePurchaseSaveAlert();
+  dismissOrderSaveFailure();
+  showLoginOverlay();
+}
+
 function dismissLoginOverlay() {
   hideLoginOverlay();
   clearLoginError();
   hideLoginToast();
   const restoreRide = lastRideDetailId;
   pendingLoginAction = null;
+  pendingAuthSave = null;
   lastAttemptedTicketId = null;
   lastAttemptedPurchaseContext = null;
   lastRideDetailId = null;
@@ -2603,6 +2671,11 @@ async function beginPendingOrderSave() {
     if (seq !== purchaseSaveSeq || purchaseState !== state) return;
     purchaseSaveBusy = false;
     state.pendingSaved = false;
+    if (isAuthSaveError(err)) {
+      setPayButtonBusy(false);
+      promptLoginForPendingSave(function () { return beginPendingOrderSave(); });
+      return;
+    }
     setPayButtonBusy(true, '订单未保存');
     showPurchaseSaveAlert(orderSaveFailureText(err, '刷新后不会保留这笔订单。'));
   }
@@ -2755,6 +2828,11 @@ async function savePaidPurchase(order) {
     console.error('savePaidPurchase failed:', err);
     if (seq !== purchaseSaveSeq || purchaseState !== state) return;
     purchaseSaveBusy = false;
+    if (isAuthSaveError(err)) {
+      setPayButtonBusy(false);
+      promptLoginForPendingSave(function () { return savePaidPurchase(order); });
+      return;
+    }
     setPayButtonBusy(false);
     showPurchaseSaveAlert(orderSaveFailureText(err, '刷新后不会出现已支付订单。'));
   }
@@ -2769,6 +2847,10 @@ function processPayment() {
     return;
   }
   if (!purchaseState.pendingSaved) {
+    if (cloudOn() && !isLoggedIn()) {
+      promptLoginForPendingSave(function () { return beginPendingOrderSave(); });
+      return;
+    }
     showPurchaseSaveAlert('订单还没有写入服务器，请先重试保存。刷新后不会保留这笔订单。');
     return;
   }
@@ -3065,6 +3147,10 @@ async function confirmServerPaidOrder(order, successText, after) {
       if (after) after(saved);
     } catch (err) {
       console.error('confirmServerPaidOrder failed:', err);
+      if (isAuthSaveError(err)) {
+        promptLoginForPendingSave(attempt);
+        return;
+      }
       showOrderSaveFailure(orderSaveFailureText(err, '刷新后不会变成已支付。'), attempt);
     }
   };
