@@ -11,7 +11,78 @@
       gtag('config', 'G-XNBYGHD67T');
     </script>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var ua = navigator.userAgent || '';
+        var wechat = /MicroMessenger/i.test(ua);
+        var ios = /iPhone|iPad|iPod/i.test(ua);
+
+        function setVar(name, value) {
+          if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+        }
+
+        function readInsets() {
+          var probe = document.createElement('div');
+          probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;padding-top:constant(safe-area-inset-top);padding-top:env(safe-area-inset-top);padding-right:constant(safe-area-inset-right);padding-right:env(safe-area-inset-right);padding-bottom:constant(safe-area-inset-bottom);padding-bottom:env(safe-area-inset-bottom);padding-left:constant(safe-area-inset-left);padding-left:env(safe-area-inset-left);';
+          root.appendChild(probe);
+          var cs = getComputedStyle(probe);
+          var insets = {
+            top: parseFloat(cs.paddingTop) || 0,
+            right: parseFloat(cs.paddingRight) || 0,
+            bottom: parseFloat(cs.paddingBottom) || 0,
+            left: parseFloat(cs.paddingLeft) || 0
+          };
+          probe.remove();
+          return insets;
+        }
+
+        function applyInsets() {
+          var insets = readInsets();
+          var top = insets.top;
+          var portrait = window.matchMedia('(orientation: portrait)').matches;
+          if (wechat && top < 1 && portrait) {
+            if (ios) {
+              var longSide = Math.max(window.screen.width, window.screen.height);
+              top = longSide >= 812 ? 59 : 20;
+            } else if (window.screen.height && window.innerHeight / window.screen.height > 0.9) {
+              top = 28;
+            }
+          }
+          setVar('--safe-top', top + 'px');
+          setVar('--safe-right', insets.right + 'px');
+          setVar('--safe-bottom', insets.bottom + 'px');
+          setVar('--safe-left', insets.left + 'px');
+        }
+
+        function syncViewport() {
+          var vv = window.visualViewport;
+          var height = vv ? vv.height : window.innerHeight;
+          var offsetTop = vv ? vv.offsetTop : 0;
+          if (!height || height < 1) height = window.innerHeight;
+          setVar('--vv-height', Math.round(height) + 'px');
+          setVar('--vv-offset-top', Math.round(offsetTop) + 'px');
+        }
+
+        applyInsets();
+        syncViewport();
+        window.addEventListener('resize', function () {
+          applyInsets();
+          syncViewport();
+        });
+        window.addEventListener('orientationchange', function () {
+          setTimeout(function () {
+            applyInsets();
+            syncViewport();
+          }, 250);
+        });
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', syncViewport);
+          window.visualViewport.addEventListener('scroll', syncViewport);
+        }
+      })();
+    </script>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -79,6 +150,18 @@
   --stellar-error: #ef4444;
   --stellar-error-soft: rgba(239, 68, 68, 0.15);
   --stellar-error-foreground: #ffffff;
+
+  --safe-top: constant(safe-area-inset-top);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: constant(safe-area-inset-right);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: constant(safe-area-inset-bottom);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: constant(safe-area-inset-left);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --vv-offset-top: 0px;
+  --vv-height: 100vh;
+  --vv-height: 100dvh;
 }
 
 /* 登录字段错误抖动 */
@@ -197,11 +280,11 @@
       }
     </style>
 </head>
-<body class="min-h-screen font-sans antialiased" style="background: var(--stellar-background);">
+<body class="font-sans antialiased" style="background: var(--stellar-background);">
 <main>
 
 <!-- ==================== 登录/注册 Overlay ==================== -->
-<div id="login-overlay" class="fixed inset-0 z-50 hidden flex items-center justify-center px-5" style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
+<div id="login-overlay" class="vv-overlay fixed z-50 hidden flex flex-col items-center px-5" style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);">
   <!-- 关闭按钮 -->
   <button onclick="dismissLoginOverlay()" class="absolute top-5 right-5 w-9 h-9 rounded-full flex items-center justify-center z-10 glass-card" aria-label="关闭">
     <i data-lucide="x" class="w-4 h-4 text-[var(--stellar-foreground)]"></i>
@@ -249,10 +332,10 @@
 </div>
 
 <!-- 登录提示 Toast -->
-<div id="login-toast" class="fixed top-6 left-1/2 -translate-x-1/2 z-[60] hidden px-5 py-3 rounded-xl glass-card text-sm text-white text-center pointer-events-none" style="border:1px solid var(--stellar-border-glow); box-shadow: var(--stellar-shadow-2); transition: opacity 0.3s ease; opacity:0;"></div>
+<div id="login-toast" class="fixed left-1/2 -translate-x-1/2 z-[60] hidden px-5 py-3 rounded-xl glass-card text-sm text-white text-center pointer-events-none" style="border:1px solid var(--stellar-border-glow); box-shadow: var(--stellar-shadow-2); transition: opacity 0.3s ease; opacity:0;"></div>
 
 <!-- 退出登录确认弹窗 -->
-<div id="logout-confirm" class="fixed inset-0 z-[70] hidden items-center justify-center px-8" style="background: rgba(0,0,0,0.7); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);">
+<div id="logout-confirm" class="vv-overlay fixed z-[70] hidden items-center justify-center px-8" style="background: rgba(0,0,0,0.7); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);">
   <div class="w-full max-w-[280px] rounded-2xl glass-card p-6 text-center" style="box-shadow: var(--stellar-shadow-2);">
     <p class="text-base font-semibold mb-1" style="color: var(--stellar-foreground);">确认退出吗？</p>
     <p class="text-xs mb-5" style="color: var(--stellar-muted-foreground);">退出后需重新用邮箱登录</p>
@@ -263,7 +346,7 @@
   </div>
 </div>
 
-<div id="app-container" class="app-frame mx-auto min-h-screen relative flex flex-col" style="background: var(--stellar-background);">
+<div id="app-container" class="app-shell app-frame flex flex-col" style="background: var(--stellar-background);">
 
   <!-- 全局氛围光效层 -->
   <div class="app-frame fixed inset-x-0 mx-auto pointer-events-none z-0">
@@ -271,8 +354,10 @@
     <div class="ambient-glow" style="width:150px;height:150px;background:rgba(91,141,201,0.08);top:40%;left:-50px;animation-delay:-3s;"></div>
   </div>
 
+  <div id="app-scroll" class="app-scroll">
+
   <!-- ==================== 首页 ==================== -->
-  <div id="tab-home" class="tab-panel flex-1 pb-20 relative z-10">
+  <div id="tab-home" class="tab-panel flex-1 pb-6 relative z-10">
 
     <!-- Hero Banner -->
     <div class="relative h-[340px] overflow-hidden">
@@ -282,12 +367,12 @@
       <div id="hero-stars" class="hidden"></div>
 
       <!-- 顶栏：定位 + 搜索 + 通知 -->
-      <div class="relative z-10 px-4 pt-12">
+      <div class="relative z-10 px-4 hero-top">
         <div class="flex items-center gap-2">
           <div class="flex items-center gap-1 text-xs text-white/90 shrink-0">
             <i data-lucide="map-pin" class="w-3.5 h-3.5"></i> 园区外
           </div>
-          <div class="flex-1 relative">
+          <div class="flex-1 relative min-w-0">
             <i data-lucide="search" class="w-3.5 h-3.5 text-white/50 absolute left-3 top-1/2 -translate-y-1/2"></i>
             <input id="home-search" type="text" oninput="filterHomeSearch(this.value)" class="w-full pl-9 pr-3 py-1.5 rounded-full text-[11px] bg-white/15 text-white placeholder-white/50 border border-white/10 outline-none" style="backdrop-filter: blur(12px);" placeholder="搜索项目、票种...">
           </div>
@@ -303,17 +388,17 @@
         <h2 class="text-[22px] font-bold text-white mb-2.5 tracking-wide leading-tight" style="text-shadow: 0 2px 16px rgba(0,0,0,0.6);">
           欢迎开启你的<span class="gold-text">奇幻太空之旅！</span>
         </h2>
-        <div class="rounded-2xl p-3 flex items-center justify-between" style="background: rgba(255,255,255,0.08); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.1);">
-          <div class="flex items-center gap-2.5">
-            <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background: linear-gradient(135deg, #1E2A5E, #2A1F4A); box-shadow: 0 0 16px -4px rgba(227,166,59,0.35);">
+        <div class="rounded-2xl p-3 flex items-center justify-between gap-3" style="background: rgba(255,255,255,0.08); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.1);">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style="background: linear-gradient(135deg, #1E2A5E, #2A1F4A); box-shadow: 0 0 16px -4px rgba(227,166,59,0.35);">
               <i data-lucide="moon" class="w-5 h-5" style="color:#F0BC5A;"></i>
             </div>
-            <div>
+            <div class="min-w-0">
               <div class="text-[10px] text-white/60">今日天气</div>
-              <div class="text-xs font-medium text-white">晴 26°C · 适宜游玩</div>
+              <div class="text-xs font-medium text-white leading-snug">晴 26°C · 适宜游玩</div>
             </div>
           </div>
-          <div class="text-right">
+          <div class="text-right shrink-0">
             <div class="text-[10px] text-white/60">在园人数</div>
             <div class="text-sm font-bold" style="color:#F0BC5A;" id="home-visitor-count">8,426</div>
           </div>
@@ -365,8 +450,8 @@
   </div>
 
   <!-- ==================== 门票 ==================== -->
-  <div id="tab-tickets" class="tab-panel hidden flex-1 pb-20 relative z-10">
-    <div class="px-5 pt-14 pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
+  <div id="tab-tickets" class="tab-panel hidden flex-1 pb-6 relative z-10">
+    <div class="px-5 page-top pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
       <h1 class="text-xl font-bold gold-text">购买门票</h1>
       <p class="text-xs text-[var(--stellar-muted-foreground)] mt-0.5">选择适合你的票种，开启沉浸之旅</p>
     </div>
@@ -389,23 +474,23 @@
   </div>
 
   <!-- ==================== 项目 ==================== -->
-  <div id="tab-rides" class="tab-panel hidden flex-1 pb-20 relative z-10">
-    <div class="px-5 pt-14 pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
+  <div id="tab-rides" class="tab-panel hidden flex-1 pb-6 relative z-10">
+    <div class="px-5 page-top pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
       <h1 class="text-xl font-bold gold-text">游乐项目</h1>
       <div class="flex gap-2 mt-3 no-scrollbar overflow-x-auto" id="rides-filter-bar">
-        <button class="filter-btn active px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap" data-zone="all">全部</button>
-        <button class="filter-btn px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="星际港">星际港</button>
-        <button class="filter-btn px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="暗影域">暗影域</button>
-        <button class="filter-btn px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="霓虹城">霓虹城</button>
-        <button class="filter-btn px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="幻梦湾">幻梦湾</button>
+        <button class="filter-btn active shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap" data-zone="all">全部</button>
+        <button class="filter-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="星际港">星际港</button>
+        <button class="filter-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="暗影域">暗影域</button>
+        <button class="filter-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="霓虹城">霓虹城</button>
+        <button class="filter-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap" data-zone="幻梦湾">幻梦湾</button>
       </div>
     </div>
     <div class="px-5 space-y-3" id="rides-list"></div>
   </div>
 
   <!-- ==================== 地图 ==================== -->
-  <div id="tab-map" class="tab-panel hidden flex-1 pb-20 relative z-10">
-    <div class="px-5 pt-14 pb-3">
+  <div id="tab-map" class="tab-panel hidden flex-1 pb-6 relative z-10">
+    <div class="px-5 page-top pb-3">
       <h1 class="text-xl font-bold gold-text">园区地图</h1>
       <p class="text-xs text-[var(--stellar-muted-foreground)] mt-0.5">四大主题区域 · 点击项目查看详情</p>
     </div>
@@ -512,29 +597,29 @@
         </div>
       </div>
     </div>
-    <div class="px-5 pt-4 grid grid-cols-2 gap-2">
-      <div class="glass-card rounded-xl p-3 flex items-center gap-2">
-        <div class="w-2 h-2 rounded-full pulse-dot" style="background:var(--stellar-primary);"></div>
-        <span class="text-xs text-[var(--stellar-muted-foreground)]">运营中 · 排队 &lt;30min</span>
+    <div class="px-5 pt-4 grid grid-cols-2 gap-2 map-legend">
+      <div class="glass-card rounded-xl p-3 flex items-start gap-2 min-w-0">
+        <div class="w-2 h-2 rounded-full pulse-dot shrink-0 mt-1" style="background:var(--stellar-primary);"></div>
+        <span class="text-xs text-[var(--stellar-muted-foreground)] min-w-0 leading-snug">运营中 · 排队 &lt;30min</span>
       </div>
-      <div class="glass-card rounded-xl p-3 flex items-center gap-2">
-        <div class="w-2 h-2 rounded-full" style="background: var(--stellar-state-warning);"></div>
-        <span class="text-xs text-[var(--stellar-muted-foreground)]">排队较长 30-60min</span>
+      <div class="glass-card rounded-xl p-3 flex items-start gap-2 min-w-0">
+        <div class="w-2 h-2 rounded-full shrink-0 mt-1" style="background: var(--stellar-state-warning);"></div>
+        <span class="text-xs text-[var(--stellar-muted-foreground)] min-w-0 leading-snug">排队较长 30-60min</span>
       </div>
-      <div class="glass-card rounded-xl p-3 flex items-center gap-2">
-        <div class="w-2 h-2 rounded-full" style="background: var(--stellar-state-error);"></div>
-        <span class="text-xs text-[var(--stellar-muted-foreground)]">排队很长 &gt;60min</span>
+      <div class="glass-card rounded-xl p-3 flex items-start gap-2 min-w-0">
+        <div class="w-2 h-2 rounded-full shrink-0 mt-1" style="background: var(--stellar-state-error);"></div>
+        <span class="text-xs text-[var(--stellar-muted-foreground)] min-w-0 leading-snug">排队很长 &gt;60min</span>
       </div>
-      <div class="glass-card rounded-xl p-3 flex items-center gap-2">
-        <div class="w-2 h-2 rounded-full bg-[var(--stellar-ink-3)]"></div>
-        <span class="text-xs text-[var(--stellar-muted-foreground)]">维护中</span>
+      <div class="glass-card rounded-xl p-3 flex items-start gap-2 min-w-0">
+        <div class="w-2 h-2 rounded-full bg-[var(--stellar-ink-3)] shrink-0 mt-1"></div>
+        <span class="text-xs text-[var(--stellar-muted-foreground)] min-w-0 leading-snug">维护中</span>
       </div>
     </div>
   </div>
 
   <!-- ==================== 我的 ==================== -->
-  <div id="tab-profile" class="tab-panel hidden flex-1 pb-20 relative z-10">
-    <div class="px-5 pt-14 pb-4">
+  <div id="tab-profile" class="tab-panel hidden flex-1 pb-6 relative z-10">
+    <div class="px-5 page-top pb-4">
       <div class="flex items-center gap-4">
         <div id="avatar-wrap" onclick="changeAvatar()" class="w-16 h-16 rounded-2xl flex items-center justify-center glow-border relative cursor-pointer overflow-hidden" style="background: var(--stellar-primary-soft);">
           <img id="avatar-img" class="w-full h-full object-cover hidden" alt="头像">
@@ -544,9 +629,9 @@
           </div>
         </div>
         <input type="file" id="avatar-input" accept="image/*" class="hidden" onchange="onAvatarSelected(event)">
-        <div>
-          <h2 class="text-lg font-bold" id="profile-nickname">游客</h2>
-          <p class="text-xs text-[var(--stellar-muted-foreground)] mt-0.5" id="profile-subtitle">未登录</p>
+        <div class="min-w-0 flex-1">
+          <h2 class="text-lg font-bold truncate" id="profile-nickname">游客</h2>
+          <p class="text-xs text-[var(--stellar-muted-foreground)] mt-0.5 truncate" id="profile-subtitle">未登录</p>
           <div class="flex items-center gap-2 mt-1.5">
             <span class="text-[10px] px-2 py-0.5 rounded-md glass-card text-[var(--stellar-muted-foreground)]" id="profile-order-count">0 笔订单</span>
           </div>
@@ -554,46 +639,46 @@
       </div>
     </div>
     <div class="px-5 grid grid-cols-3 gap-2 mb-4">
-      <button onclick="switchTab('profile'); renderOrders('all')" class="glass-card rounded-2xl p-3 text-center lift-card">
+      <button onclick="switchTab('profile'); renderOrders('all')" class="glass-card rounded-2xl p-3 text-center lift-card min-w-0">
         <div class="text-lg font-bold" id="count-all">0</div>
         <div class="text-[10px] text-[var(--stellar-muted-foreground)] mt-0.5">全部订单</div>
       </button>
-      <button onclick="switchTab('profile'); renderOrders('paid')" class="glass-card rounded-2xl p-3 text-center lift-card">
+      <button onclick="switchTab('profile'); renderOrders('paid')" class="glass-card rounded-2xl p-3 text-center lift-card min-w-0">
         <div class="text-lg font-bold text-[var(--stellar-primary-bright)]" id="count-paid">0</div>
         <div class="text-[10px] text-[var(--stellar-muted-foreground)] mt-0.5">待使用</div>
       </button>
-      <button onclick="switchTab('profile'); renderOrders('pending')" class="glass-card rounded-2xl p-3 text-center lift-card">
+      <button onclick="switchTab('profile'); renderOrders('pending')" class="glass-card rounded-2xl p-3 text-center lift-card min-w-0">
         <div class="text-lg font-bold" style="color: var(--stellar-state-warning);" id="count-pending">0</div>
         <div class="text-[10px] text-[var(--stellar-muted-foreground)] mt-0.5">待支付</div>
       </button>
     </div>
     <div class="px-5">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="text-sm font-semibold flex items-center gap-2">
-          <span class="w-1 h-4 rounded-full" style="background:var(--stellar-primary);"></span>
+      <div class="section-head">
+        <h3 class="section-title">
+          <span class="w-1 h-4 rounded-full shrink-0" style="background:var(--stellar-primary);"></span>
           我的订单
         </h3>
-        <div class="flex gap-2">
-          <button onclick="renderOrders('all')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="all">全部</button>
-          <button onclick="renderOrders('pending')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="pending">待支付</button>
-          <button onclick="renderOrders('paid')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="paid">待使用</button>
-          <button onclick="renderOrders('used')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="used">已使用</button>
+        <div class="section-filters">
+          <button onclick="renderOrders('all')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="all">全部</button>
+          <button onclick="renderOrders('pending')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="pending">待支付</button>
+          <button onclick="renderOrders('paid')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="paid">待使用</button>
+          <button onclick="renderOrders('used')" class="order-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="used">已使用</button>
         </div>
       </div>
       <div id="orders-list" class="space-y-3"></div>
     </div>
     <div class="px-5 mt-6">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="text-sm font-semibold flex items-center gap-2">
-          <span class="w-1 h-4 rounded-full" style="background:var(--stellar-state-info);"></span>
+      <div class="section-head">
+        <h3 class="section-title">
+          <span class="w-1 h-4 rounded-full shrink-0" style="background:var(--stellar-state-info);"></span>
           快速通行证
         </h3>
-        <div class="flex gap-2 flex-wrap justify-end">
-          <button onclick="renderExpressPasses('all')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="all">全部</button>
-          <button onclick="renderExpressPasses('pending')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="pending">待支付</button>
-          <button onclick="renderExpressPasses('paid')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="paid">待使用</button>
-          <button onclick="renderExpressPasses('used')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="used">已使用</button>
-          <button onclick="renderExpressPasses('refunded')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg" data-filter="refunded">已退款</button>
+        <div class="section-filters">
+          <button onclick="renderExpressPasses('all')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="all">全部</button>
+          <button onclick="renderExpressPasses('pending')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="pending">待支付</button>
+          <button onclick="renderExpressPasses('paid')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="paid">待使用</button>
+          <button onclick="renderExpressPasses('used')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="used">已使用</button>
+          <button onclick="renderExpressPasses('refunded')" class="express-filter text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap" data-filter="refunded">已退款</button>
         </div>
       </div>
       <div id="express-passes-list" class="space-y-3"></div>
@@ -608,7 +693,7 @@
 
   <!-- ==================== 订单详情 ==================== -->
   <div id="tab-order-detail" class="tab-panel hidden flex-1 pb-8 relative z-10">
-    <div class="px-5 pt-12 pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
+    <div class="px-5 page-top pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
       <button onclick="closeOrderDetail()" class="flex items-center gap-1 text-sm text-[var(--stellar-muted-foreground)] hover:text-[var(--stellar-foreground)] transition-colors">
         <i data-lucide="chevron-left" class="w-4 h-4"></i> 返回
       </button>
@@ -619,7 +704,7 @@
 
   <!-- ==================== 快速通行证详情 ==================== -->
   <div id="tab-express-detail" class="tab-panel hidden flex-1 pb-8 relative z-10">
-    <div class="px-5 pt-12 pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
+    <div class="px-5 page-top pb-3 sticky top-0 z-10" style="background: linear-gradient(180deg, var(--stellar-background) 70%, transparent);">
       <button onclick="closeExpressDetail()" class="flex items-center gap-1 text-sm text-[var(--stellar-muted-foreground)] hover:text-[var(--stellar-foreground)] transition-colors">
         <i data-lucide="chevron-left" class="w-4 h-4"></i> 返回
       </button>
@@ -628,9 +713,11 @@
     <div class="px-5 pb-6" id="express-detail-body"></div>
   </div>
 
+  </div>
+
   <!-- ==================== 底部导航 ==================== -->
-  <nav data-mobile-nav="global" class="app-frame mt-auto h-16 fixed bottom-0 left-1/2 -translate-x-1/2 w-full z-30" style="background: var(--stellar-glass-bg); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid var(--stellar-glass-border); box-shadow: 0 -8px 32px -8px rgba(0,0,0,0.5);">
-    <div class="w-full grid grid-cols-5 h-full">
+  <nav data-mobile-nav="global" class="app-nav shrink-0 z-30" style="background: var(--stellar-glass-bg); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid var(--stellar-glass-border); box-shadow: 0 -8px 32px -8px rgba(0,0,0,0.5);">
+    <div class="w-full grid grid-cols-5 h-16">
       <a href="#" data-nav-key="home" onclick="switchTab('home'); return false;" class="min-w-0 flex flex-col items-center justify-center gap-0.5 px-1 h-full nav-item text-[var(--stellar-primary-bright)] font-medium" data-active="true">
         <i data-lucide="home" class="w-5 h-5 shrink-0"></i>
         <span class="text-[11px] leading-none whitespace-nowrap">首页</span>
@@ -657,30 +744,30 @@
 </div>
 
 <!-- ==================== 购票流程 Overlay ==================== -->
-<div id="purchase-overlay" class="fixed inset-0 z-50 hidden overflow-hidden overscroll-none" style="background: rgba(0,0,0,0.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);">
-  <div id="purchase-panel" class="overlay-scroll-panel absolute bottom-0 left-1/2 -translate-x-1/2 w-full app-frame max-h-[90vh] overflow-y-auto no-scrollbar rounded-t-3xl overlay-enter" style="background: var(--stellar-background); box-shadow: 0 -20px 60px -10px rgba(0,0,0,0.8);">
+<div id="purchase-overlay" class="vv-overlay fixed z-50 hidden overflow-hidden overscroll-none" style="background: rgba(0,0,0,0.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);">
+  <div id="purchase-panel" class="overlay-scroll-panel sheet-panel absolute bottom-0 app-frame overflow-y-auto no-scrollbar rounded-t-3xl overlay-enter" style="background: var(--stellar-background); box-shadow: 0 -20px 60px -10px rgba(0,0,0,0.8);">
     <div class="px-5 pt-5 pb-3 border-b border-[var(--stellar-border)]">
       <div class="flex items-center justify-between mb-3">
-        <button onclick="closePurchase()" class="flex items-center gap-1 text-sm text-[var(--stellar-muted-foreground)]">
+        <button onclick="closePurchase()" class="flex items-center gap-1 text-sm text-[var(--stellar-muted-foreground)] shrink-0">
           <i data-lucide="x" class="w-4 h-4"></i> 关闭
         </button>
-        <h2 class="text-sm font-semibold gold-text" id="purchase-title">购买门票</h2>
-        <div class="w-12"></div>
+        <h2 class="text-sm font-semibold gold-text text-center min-w-0 px-1" id="purchase-title">购买门票</h2>
+        <div class="w-12 shrink-0"></div>
       </div>
-      <div class="flex items-center justify-center gap-2 text-xs">
+      <div class="purchase-steps">
         <div class="flex items-center gap-1.5" id="step-1-indicator">
-          <div class="w-6 h-6 rounded-full flex items-center justify-center step-active font-medium" style="background: var(--stellar-primary-soft);">1</div>
-          <span class="step-active">选择票种</span>
+          <div class="w-6 h-6 rounded-full flex items-center justify-center step-active font-medium shrink-0" style="background: var(--stellar-primary-soft);">1</div>
+          <span class="step-active whitespace-nowrap">选择票种</span>
         </div>
-        <div class="w-8 h-px bg-[var(--stellar-border)]"></div>
+        <div class="step-line"></div>
         <div class="flex items-center gap-1.5" id="step-2-indicator">
-          <div class="w-6 h-6 rounded-full flex items-center justify-center text-[var(--stellar-muted-foreground)] font-medium" style="background: var(--stellar-muted);">2</div>
-          <span class="text-[var(--stellar-muted-foreground)]">填写信息</span>
+          <div class="w-6 h-6 rounded-full flex items-center justify-center text-[var(--stellar-muted-foreground)] font-medium shrink-0" style="background: var(--stellar-muted);">2</div>
+          <span class="text-[var(--stellar-muted-foreground)] whitespace-nowrap">填写信息</span>
         </div>
-        <div class="w-8 h-px bg-[var(--stellar-border)]"></div>
+        <div class="step-line"></div>
         <div class="flex items-center gap-1.5" id="step-3-indicator">
-          <div class="w-6 h-6 rounded-full flex items-center justify-center text-[var(--stellar-muted-foreground)] font-medium" style="background: var(--stellar-muted);">3</div>
-          <span class="text-[var(--stellar-muted-foreground)]">支付</span>
+          <div class="w-6 h-6 rounded-full flex items-center justify-center text-[var(--stellar-muted-foreground)] font-medium shrink-0" style="background: var(--stellar-muted);">3</div>
+          <span class="text-[var(--stellar-muted-foreground)] whitespace-nowrap">支付</span>
         </div>
       </div>
     </div>
@@ -709,9 +796,9 @@
       </div>
       <div class="mb-5" id="step1-qty-section">
         <h4 class="text-xs font-medium text-[var(--stellar-muted-foreground)] mb-2">购买数量</h4>
-        <div class="flex items-center justify-between glass-card rounded-xl p-3">
-          <span class="text-sm">成人票 <span class="text-[var(--stellar-muted-foreground)] text-xs">¥<span id="step1-unit-price">399</span>/张</span></span>
-          <div class="flex items-center gap-3">
+        <div class="flex items-center justify-between gap-3 flex-wrap glass-card rounded-xl p-3">
+          <span class="text-sm min-w-0">成人票 <span class="text-[var(--stellar-muted-foreground)] text-xs">¥<span id="step1-unit-price">399</span>/张</span></span>
+          <div class="flex items-center gap-3 shrink-0">
             <button onclick="changeQty(-1)" class="w-8 h-8 rounded-lg glass-card flex items-center justify-center text-[var(--stellar-muted-foreground)]">−</button>
             <span class="text-base font-semibold w-6 text-center" id="step1-qty">1</span>
             <button onclick="changeQty(1)" class="w-8 h-8 rounded-lg glow-border flex items-center justify-center text-[var(--stellar-primary-bright)]" style="background:var(--stellar-primary-soft);">+</button>
@@ -831,8 +918,8 @@
 </div>
 
 <!-- ==================== 微信支付确认层 ==================== -->
-<div id="wechat-pay-overlay" class="fixed inset-0 z-[60] hidden" style="background: rgba(0,0,0,0.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);">
-  <div class="absolute bottom-0 left-1/2 -translate-x-1/2 w-full app-frame rounded-t-2xl overflow-hidden overlay-enter" style="background: #EDEDED;">
+<div id="wechat-pay-overlay" class="vv-overlay fixed z-[60] hidden" style="background: rgba(0,0,0,0.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);">
+  <div id="wechat-pay-panel" class="sheet-panel absolute bottom-0 app-frame rounded-t-2xl overflow-hidden overlay-enter" style="background: #EDEDED;">
     <div class="px-5 pt-4 pb-3 flex items-center justify-between" style="background: #EDEDED;">
       <button onclick="cancelWechatPay()" class="text-sm" style="color: #576B95;">取消</button>
       <span class="text-sm font-medium" style="color: #191919;">微信支付</span>
@@ -860,8 +947,8 @@
 </div>
 
 <!-- ==================== 项目详情 Overlay ==================== -->
-<div id="ride-detail-overlay" class="fixed inset-0 z-50 hidden overflow-hidden overscroll-none" style="background: rgba(0,0,0,0.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);">
-  <div class="overlay-scroll-panel absolute bottom-0 left-1/2 -translate-x-1/2 w-full app-frame max-h-[85vh] overflow-y-auto no-scrollbar rounded-t-3xl overlay-enter" style="background: var(--stellar-background); box-shadow: 0 -20px 60px -10px rgba(0,0,0,0.8);" id="ride-detail-content">
+<div id="ride-detail-overlay" class="vv-overlay fixed z-50 hidden overflow-hidden overscroll-none" style="background: rgba(0,0,0,0.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);">
+  <div class="overlay-scroll-panel sheet-panel absolute bottom-0 app-frame overflow-y-auto no-scrollbar rounded-t-3xl overlay-enter" style="background: var(--stellar-background); box-shadow: 0 -20px 60px -10px rgba(0,0,0,0.8);" id="ride-detail-content">
   </div>
 </div>
 
@@ -1020,21 +1107,37 @@ let wechatPayCallback = null;
 let _scrollLockDepth = 0;
 let _scrollLockY = 0;
 
+function scrollAppToTop() {
+  const scroller = document.getElementById('app-scroll');
+  if (scroller) scroller.scrollTop = 0;
+}
+
+document.addEventListener('focusin', function (event) {
+  const el = event.target;
+  if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
+  if (!window.matchMedia || !window.matchMedia('(pointer: coarse)').matches) return;
+  setTimeout(function () {
+    try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
+  }, 280);
+});
+
 function lockPageScroll() {
   if (_scrollLockDepth++ > 0) return;
-  _scrollLockY = window.scrollY || document.documentElement.scrollTop;
+  const scroller = document.getElementById('app-scroll');
+  _scrollLockY = scroller ? scroller.scrollTop : 0;
+  if (scroller) scroller.classList.add('scroll-locked-inner');
   document.documentElement.classList.add('scroll-locked');
   document.body.classList.add('scroll-locked');
-  document.body.style.top = `-${_scrollLockY}px`;
 }
 
 function unlockPageScroll() {
   if (_scrollLockDepth <= 0) return;
   if (--_scrollLockDepth > 0) return;
+  const scroller = document.getElementById('app-scroll');
+  if (scroller) scroller.classList.remove('scroll-locked-inner');
   document.documentElement.classList.remove('scroll-locked');
   document.body.classList.remove('scroll-locked');
-  document.body.style.top = '';
-  window.scrollTo(0, _scrollLockY);
+  if (scroller) scroller.scrollTop = _scrollLockY;
 }
 
 function bindOverlayScrollGuard(overlayEl) {
@@ -1621,7 +1724,7 @@ function switchTab(tabName) {
     renderExpressPasses('all');
   }
   if (tabName === 'rides') syncRideFilter('all');
-  window.scrollTo(0, 0);
+  scrollAppToTop();
 }
 
 // ==================== 首页热门项目渲染 ====================
@@ -1695,8 +1798,8 @@ function renderTickets() {
         <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 glow-border" style="background: var(--stellar-primary-soft);">
           <i data-lucide="${ticket.icon}" class="w-6 h-6 text-[var(--stellar-primary-bright)]"></i>
         </div>
-        <div class="flex-1">
-          <h3 class="text-sm font-semibold">${ticket.name}</h3>
+        <div class="flex-1 min-w-0 ${ticket.originalPrice > ticket.price ? 'pr-16' : ''}">
+          <h3 class="text-sm font-semibold break-words">${ticket.name}</h3>
           <p class="text-xs text-[var(--stellar-muted-foreground)] mt-0.5 leading-relaxed">${ticket.desc}</p>
           <div class="flex items-center gap-2 mt-2">
             <span class="text-xl font-bold gold-text">¥${ticket.price}</span>
@@ -1729,12 +1832,12 @@ function renderRides(zone = 'all') {
             ${rideIcon}
           </div>
           <div class="flex-1 min-w-0">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-medium">${ride.name}</span>
+            <div class="flex items-center gap-2 min-w-0 flex-wrap">
+              <span class="text-sm font-medium min-w-0 break-words">${ride.name}</span>
               ${statusBadge}
             </div>
             <p class="text-[11px] text-[var(--stellar-muted-foreground)] mt-0.5 line-clamp-1">${ride.desc}</p>
-            <div class="flex items-center gap-3 mt-1.5">
+            <div class="flex items-center gap-3 mt-1.5 flex-wrap">
               <span class="text-[11px] flex items-center gap-1 font-medium" style="color: ${waitColor};">
                 <i data-lucide="clock" class="w-3 h-3"></i>${ride.status === 'maintenance' ? '维护中' : ride.wait + 'min'}
               </span>
@@ -1808,7 +1911,7 @@ function openRideDetail(rideId) {
           <div class="text-sm font-medium mt-0.5">${ride.duration}</div>
         </div>
       </div>
-      <div class="flex items-center gap-2 mt-3 text-xs">
+      <div class="flex items-center gap-2 mt-3 text-xs flex-wrap">
         <span class="text-[var(--stellar-muted-foreground)]">刺激等级:</span>
         <span class="px-2 py-0.5 rounded-md text-[var(--stellar-primary-bright)]" style="background: var(--stellar-primary-soft); border:1px solid var(--stellar-border-glow);">${ride.thrill}</span>
         <span class="text-[var(--stellar-muted-foreground)]">· 载客量: ${ride.capacity}</span>
@@ -2567,12 +2670,12 @@ function renderOrders(filter = 'all') {
       : '';
     return `
       <div onclick="openOrderDetail('${order.id}')" class="glass-card rounded-2xl p-4 cursor-pointer lift-card">
-        <div class="flex items-center justify-between mb-3">
-          <div class="flex items-center gap-2">
-            <i data-lucide="${TICKET_TYPES[order.ticketId]?.icon || 'ticket'}" class="w-4 h-4 text-[var(--stellar-primary-bright)]"></i>
-            <span class="text-sm font-medium">${order.ticketName}</span>
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="${TICKET_TYPES[order.ticketId]?.icon || 'ticket'}" class="w-4 h-4 text-[var(--stellar-primary-bright)] shrink-0"></i>
+            <span class="text-sm font-medium min-w-0 break-words">${order.ticketName}</span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 shrink-0">
             <span class="text-[10px] px-2 py-0.5 rounded-md font-medium" style="background: ${s.bg}; color: ${s.color};">${s.label}</span>
             <i data-lucide="chevron-right" class="w-4 h-4 text-[var(--stellar-muted-foreground)]"></i>
           </div>
@@ -2584,7 +2687,7 @@ function renderOrders(filter = 'all') {
           ${timeRowsHtml}
           <div class="flex justify-between"><span>支付方式</span><span>${order.paymentMethod === 'wechat' ? '微信支付' : (order.paymentMethod || '—')}</span></div>
         </div>
-        <div class="border-t border-[var(--stellar-border)] mt-3 pt-3 flex items-center justify-between">
+        <div class="border-t border-[var(--stellar-border)] mt-3 pt-3 flex items-center justify-between gap-2 flex-wrap">
           <span class="text-sm font-bold gold-text">¥${order.total}</span>
           <div class="flex gap-2 items-center" onclick="event.stopPropagation()">
             ${order.status === 'pending' ? `<button onclick="payPendingOrder('${order.id}')" class="text-[11px] px-3 py-1.5 rounded-lg text-white font-medium" style="background:#07C160;">微信支付</button>` : ''}
@@ -2655,12 +2758,12 @@ function renderExpressPasses(filter = 'all') {
       : '';
     return `
       <div onclick="openExpressDetail('${pass.id}')" class="glass-card rounded-2xl p-4 cursor-pointer lift-card">
-        <div class="flex items-center justify-between mb-3">
-          <div class="flex items-center gap-2">
-            <i data-lucide="zap" class="w-4 h-4 text-[var(--stellar-primary-bright)]"></i>
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="zap" class="w-4 h-4 text-[var(--stellar-primary-bright)] shrink-0"></i>
             <span class="text-sm font-medium">快速通行证</span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 shrink-0">
             <span class="text-[10px] px-2 py-0.5 rounded-md font-medium" style="background: ${s.bg}; color: ${s.color};">${s.label}</span>
             <i data-lucide="chevron-right" class="w-4 h-4 text-[var(--stellar-muted-foreground)]"></i>
           </div>
@@ -2671,7 +2774,7 @@ function renderExpressPasses(filter = 'all') {
           ${timeRowsHtml}
           <div class="flex justify-between"><span>支付方式</span><span>${pass.paymentMethod === 'wechat' ? '微信支付' : (pass.paymentMethod || '—')}</span></div>
         </div>
-        <div class="border-t border-[var(--stellar-border)] mt-3 pt-3 flex items-center justify-between">
+        <div class="border-t border-[var(--stellar-border)] mt-3 pt-3 flex items-center justify-between gap-2 flex-wrap">
           <span class="text-sm font-bold gold-text">¥${pass.total}</span>
           <div class="flex gap-2 items-center" onclick="event.stopPropagation()">
             ${pass.status === 'pending' ? `<button onclick="payPendingExpress('${pass.id}')" class="text-[11px] px-3 py-1.5 rounded-lg text-white font-medium" style="background:#07C160;">微信支付</button>` : ''}
@@ -2695,7 +2798,7 @@ function openExpressDetail(passId) {
   document.getElementById('tab-express-detail').classList.remove('hidden');
   const nav = document.querySelector('[data-mobile-nav="global"]');
   if (nav) nav.classList.add('hidden');
-  window.scrollTo(0, 0);
+  scrollAppToTop();
 }
 
 function closeExpressDetail() {
@@ -2716,7 +2819,7 @@ function closeExpressDetail() {
     profileNav.setAttribute('data-active', 'true');
   }
   renderExpressPasses(lastExpressFilter);
-  window.scrollTo(0, 0);
+  scrollAppToTop();
 }
 
 function renderExpressDetailPage(passId) {
@@ -2747,12 +2850,12 @@ function renderExpressDetailPage(passId) {
   container.innerHTML = `
     ${qrBlock}
     <div class="glass-card rounded-2xl p-4 mb-4">
-      <div class="flex items-center justify-between mb-4">
-        <div class="flex items-center gap-2">
-          <i data-lucide="zap" class="w-5 h-5 text-[var(--stellar-primary-bright)]"></i>
+      <div class="flex items-start justify-between gap-2 mb-4">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="zap" class="w-5 h-5 text-[var(--stellar-primary-bright)] shrink-0"></i>
           <span class="text-base font-semibold">快速通行证</span>
         </div>
-        <span class="text-[10px] px-2 py-0.5 rounded-md font-medium" style="background: ${s.bg}; color: ${s.color};">${s.label}</span>
+        <span class="text-[10px] px-2 py-0.5 rounded-md font-medium shrink-0" style="background: ${s.bg}; color: ${s.color};">${s.label}</span>
       </div>
       <div class="text-xs">
         <div class="flex justify-between py-2.5 border-b border-[var(--stellar-border)]/50"><span class="text-[var(--stellar-muted-foreground)]">订单号</span><span class="font-mono text-[var(--stellar-foreground)]">${pass.id}</span></div>
@@ -2818,7 +2921,7 @@ function openOrderDetail(orderId) {
   document.getElementById('tab-order-detail').classList.remove('hidden');
   const nav = document.querySelector('[data-mobile-nav="global"]');
   if (nav) nav.classList.add('hidden');
-  window.scrollTo(0, 0);
+  scrollAppToTop();
 }
 
 function closeOrderDetail() {
@@ -2839,7 +2942,7 @@ function closeOrderDetail() {
     profileNav.setAttribute('data-active', 'true');
   }
   renderOrders(lastOrdersFilter);
-  window.scrollTo(0, 0);
+  scrollAppToTop();
 }
 
 function renderOrderDetailPage(orderId) {
@@ -2862,12 +2965,12 @@ function renderOrderDetailPage(orderId) {
     : '';
   container.innerHTML = `
     <div class="glass-card rounded-2xl p-4 mb-4">
-      <div class="flex items-center justify-between mb-4">
-        <div class="flex items-center gap-2">
-          <i data-lucide="${TICKET_TYPES[order.ticketId]?.icon || 'ticket'}" class="w-5 h-5 text-[var(--stellar-primary-bright)]"></i>
-          <span class="text-base font-semibold">${order.ticketName}</span>
+      <div class="flex items-start justify-between gap-2 mb-4">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="${TICKET_TYPES[order.ticketId]?.icon || 'ticket'}" class="w-5 h-5 text-[var(--stellar-primary-bright)] shrink-0"></i>
+          <span class="text-base font-semibold min-w-0 break-words">${order.ticketName}</span>
         </div>
-        <span class="text-[10px] px-2 py-0.5 rounded-md font-medium" style="background: ${s.bg}; color: ${s.color};">${s.label}</span>
+        <span class="text-[10px] px-2 py-0.5 rounded-md font-medium shrink-0" style="background: ${s.bg}; color: ${s.color};">${s.label}</span>
       </div>
       <div class="text-xs">
         <div class="flex justify-between py-2.5 border-b border-[var(--stellar-border)]/50"><span class="text-[var(--stellar-muted-foreground)]">订单号</span><span class="font-mono text-[var(--stellar-foreground)]">${order.id}</span></div>
@@ -3104,18 +3207,14 @@ initHomeNotices();
       .btn-glow:active { transform: scale(0.97); box-shadow: 0 2px 12px -2px var(--stellar-primary-glow); }
 
       /* 动画 */
-      .tab-panel { animation: fadeIn 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
+      .tab-panel { width: 100%; min-width: 0; animation: fadeIn 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
       @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
       html.scroll-locked,
       body.scroll-locked {
         overflow: hidden !important;
-        height: 100%;
       }
-      body.scroll-locked {
-        position: fixed;
-        width: 100%;
-        left: 0;
-        right: 0;
+      #app-scroll.scroll-locked-inner {
+        overflow: hidden !important;
       }
       .overlay-scroll-panel {
         overscroll-behavior: contain;
@@ -3183,6 +3282,202 @@ initHomeNotices();
       .app-frame { width: 100%; max-width: 430px; }
       @media (min-width: 1100px) {
         .app-frame { max-width: 960px; }
+      }
+
+      html { color-scheme: dark; }
+      html, body {
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+      }
+      body { touch-action: manipulation; }
+
+      #app-container.app-shell {
+        position: fixed;
+        top: var(--vv-offset-top, 0px);
+        left: 50%;
+        transform: translateX(-50%);
+        width: 100%;
+        height: var(--vv-height, 100vh);
+        height: var(--vv-height, 100dvh);
+        max-height: var(--vv-height, 100dvh);
+        padding-top: var(--safe-top, env(safe-area-inset-top, 0px));
+        padding-left: var(--safe-left, env(safe-area-inset-left, 0px));
+        padding-right: var(--safe-right, env(safe-area-inset-right, 0px));
+        overflow: hidden;
+        z-index: 1;
+        container-type: inline-size;
+      }
+      .app-scroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        min-width: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        display: flex;
+        flex-direction: column;
+      }
+      .app-shell:has(.app-nav.hidden) .app-scroll {
+        padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px));
+      }
+      .app-nav {
+        flex: 0 0 auto;
+        width: 100%;
+        padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px));
+        position: relative;
+        z-index: 30;
+      }
+      .page-top { padding-top: 1.75rem; }
+      .hero-top { padding-top: 1.5rem; }
+      @media (min-width: 1100px) {
+        .page-top { padding-top: 3.5rem; }
+        .hero-top { padding-top: 3rem; }
+      }
+
+      .section-head {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.625rem;
+        margin-bottom: 0.75rem;
+      }
+      .section-title {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin: 0;
+        white-space: nowrap;
+        flex-shrink: 0;
+        font-size: 0.875rem;
+        font-weight: 600;
+        line-height: 1.25rem;
+      }
+      .section-filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        min-width: 0;
+      }
+      .section-filters button {
+        white-space: nowrap;
+        flex: 0 0 auto;
+      }
+      @container (min-width: 720px) {
+        .section-head {
+          flex-direction: row;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem 1rem;
+        }
+        .section-filters { justify-content: flex-end; }
+      }
+
+      .purchase-steps {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 0.35rem 0.45rem;
+        max-width: 100%;
+        font-size: 12px;
+      }
+      .purchase-steps .step-line {
+        width: 1rem;
+        height: 1px;
+        flex: 0 0 auto;
+        background: var(--stellar-border);
+      }
+
+      .vv-overlay {
+        top: var(--vv-offset-top, 0px);
+        right: 0;
+        bottom: auto;
+        left: 0;
+        width: 100%;
+        height: var(--vv-height, 100vh);
+        height: var(--vv-height, 100dvh);
+      }
+      #login-overlay.vv-overlay,
+      #logout-confirm.vv-overlay {
+        padding-top: calc(var(--safe-top, 0px) + 0.75rem);
+        padding-bottom: calc(var(--safe-bottom, 0px) + 0.75rem);
+        padding-left: max(1.25rem, var(--safe-left, 0px));
+        padding-right: max(1.25rem, var(--safe-right, 0px));
+        overflow-x: hidden;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      #login-overlay.vv-overlay { justify-content: flex-start; }
+      #login-overlay > button {
+        top: calc(var(--safe-top, 0px) + 0.75rem);
+        right: max(1.25rem, var(--safe-right, 0px));
+      }
+      #login-overlay.vv-overlay::before,
+      #login-overlay.vv-overlay::after {
+        content: '';
+        flex: 1 1 0;
+        min-height: 0;
+        width: 100%;
+      }
+      #logout-confirm.vv-overlay {
+        justify-content: center;
+        align-items: center;
+      }
+      #purchase-overlay.vv-overlay,
+      #wechat-pay-overlay.vv-overlay,
+      #ride-detail-overlay.vv-overlay {
+        padding: 0;
+        overflow: hidden;
+      }
+      .sheet-panel {
+        left: max(0px, var(--safe-left, 0px));
+        right: max(0px, var(--safe-right, 0px));
+        width: auto;
+        max-height: calc(var(--vv-height, 100dvh) - var(--safe-top, 0px) - 0.75rem);
+        padding-bottom: calc(var(--safe-bottom, 0px) + 0.75rem);
+        margin-left: auto;
+        margin-right: auto;
+      }
+      #login-toast {
+        top: calc(var(--vv-offset-top, 0px) + var(--safe-top, 0px) + 0.75rem);
+        max-width: calc(100% - 2rem);
+      }
+      #orders-list .flex.justify-between,
+      #express-passes-list .flex.justify-between,
+      #order-detail-body .flex.justify-between,
+      #express-detail-body .flex.justify-between,
+      #purchase-panel .flex.justify-between {
+        gap: 0.75rem;
+      }
+      #orders-list .flex.justify-between > span:last-child,
+      #express-passes-list .flex.justify-between > span:last-child,
+      #order-detail-body .flex.justify-between > span:last-child,
+      #express-detail-body .flex.justify-between > span:last-child,
+      #purchase-panel .flex.justify-between > span:last-child {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        text-align: right;
+      }
+      #order-detail-body .glass-card > .flex,
+      #express-detail-body .glass-card > .flex {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
+      }
+      .map-legend span { overflow-wrap: anywhere; }
+      @media (max-width: 1099px) {
+        #app-container input,
+        #app-container textarea,
+        #app-container select,
+        #login-overlay input,
+        #login-overlay textarea,
+        #purchase-overlay input,
+        #purchase-overlay textarea {
+          font-size: 16px !important;
+        }
       }
 
       /* 滚动条美化 */
